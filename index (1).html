@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>XO أونلاين 7×7 - الفوز بـ 5</title>
+<style>
+*{box-sizing:border-box} body{margin:0;font-family:system-ui,Tahoma;background:linear-gradient(135deg,#0f0c29,#302b63,#24243e);color:#fff;min-height:100vh;padding:16px}
+.card{max-width:520px;margin:0 auto;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.15);border-radius:20px;padding:20px}
+h1{text-align:center;margin:0;font-size:32px} p.sub{text-align:center;opacity:.8}
+input{width:100%;padding:14px;border-radius:12px;border:1px solid #ffffff33;background:#ffffff14;color:#fff;font-size:18px;text-align:center;margin:8px 0;outline:none}
+input::placeholder{color:#ccc}
+button{width:100%;padding:14px;border:0;border-radius:12px;font-size:18px;font-weight:700;cursor:pointer;margin:6px 0}
+.btn-main{background:linear-gradient(90deg,#00d2ff,#3a7bd5);color:#fff}
+.btn-sec{background:#ff6b9d;color:#fff}
+.btn-ghost{background:#ffffff22;color:#fff}
+.code{font-size:42px;letter-spacing:8px;text-align:center;font-weight:900;color:#ffd700}
+#board{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;margin:14px 0}
+.cell{aspect-ratio:1;background:#ffffff14;border:2px solid #ffffff22;border-radius:10px;font-size:26px;font-weight:900;cursor:pointer;display:flex;align-items:center;justify-content:center}
+.cell.X{color:#00e5ff} .cell.O{color:#ff6b9d} .cell.win{background:#ffd700;color:#000;border-color:#ffd700}
+.badge{display:inline-block;padding:6px 12px;border-radius:20px;background:#ffffff22;font-weight:700}
+.row{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+#status{text-align:center;font-size:18px;margin:10px 0;font-weight:700}
+.small{text-align:center;opacity:.75;font-size:13px}
+</style>
+</head>
+<body>
+<div class="card">
+<h1>🎮 XO أونلاين</h1><p class="sub">7 × 7 - الفوز بـ 5 متتالية</p>
+<div id="home">
+<input id="name" placeholder="اكتب اسمك" value="لاعب">
+<button class="btn-main" id="createBtn">➕ إنشاء غرفة جديدة</button>
+<input id="joinCode" placeholder="اكتب رمز الغرفة 6 أرقام" maxlength="6" inputmode="numeric">
+<button class="btn-sec" id="joinBtn">🚪 دخول غرفة</button>
+<div class="small">الاول يدخل يصير X والثاني O - الغرفة تتزامن بـ Firebase</div>
+<div id="homeMsg" class="small"></div>
+</div>
+<div id="game" style="display:none">
+<div class="code" id="roomCode"></div>
+<div class="row"><span class="badge" id="myRole"></span><span class="badge" id="conn">⏳ جاري الاتصال...</span></div>
+<div id="status"></div>
+<div class="row"><span class="badge" id="pX"></span><span class="badge" id="pO"></span></div>
+<div id="board"></div>
+<button class="btn-main" id="resetBtn">🔄 لعبة جديدة</button>
+<button class="btn-ghost" id="copyBtn">📋 نسخ رمز الغرفة</button>
+<button class="btn-ghost" id="leaveBtn">🚪 مغادرة</button>
+<div class="small">دز الرمز لصديقك وخليه يدخله من تلفونه</div>
+</div>
+</div>
+<script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import {getDatabase,ref,set,get,update,onValue,remove} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+const firebaseConfig={apiKey:"AIzaSyDVXS6qsXoh-qkyQQ3Ejfd347bcHbjwCEI",authDomain:"aliiali.firebaseapp.com",databaseURL:"https://aliiali-default-rtdb.firebaseio.com",projectId:"aliiali",storageBucket:"aliiali.firebasestorage.app",messagingSenderId:"290254108662",appId:"1:290254108662:web:79fa9f7392b38fb3dcb9d7",measurementId:"G-6V6VW38PBF"};
+const app=initializeApp(firebaseConfig); const db=getDatabase(app);
+let code="", mySymbol="", myName="لاعب", current=null;
+const boardEl=document.getElementById('board');
+function checkWinner(b){
+  const dirs=[[1,0],[0,1],[1,1],[1,-1]];
+  for(let r=0;r<7;r++)for(let c=0;c<7;c++){
+    const v=b[r*7+c]; if(!v) continue;
+    for(const [dr,dc] of dirs){
+      let cells=[[r,c]], ok=true;
+      for(let k=1;k<5;k++){let nr=r+dr*k,nc=c+dc*k; if(nr<0||nr>=7||nc<0||nc>=7||b[nr*7+nc]!==v){ok=false;break;} cells.push([nr,nc]);}
+      if(ok) return {winner:v, cells:cells.map(([rr,cc])=>rr*7+cc)};
+    }
+  }
+  if(b.every(x=>x)) return {winner:"draw",cells:[]};
+  return {winner:null,cells:[]};
+}
+function render(data){
+  if(!data) return; current=data;
+  document.getElementById('conn').textContent="🟢 متصل - Firebase";
+  document.getElementById('pX').textContent="X : "+(data.players?.X||"بانتظار...");
+  document.getElementById('pO').textContent="O : "+(data.players?.O||"بانتظار...");
+  let st="";
+  if(data.status==="waiting") st="⏳ بانتظار اللاعب الثاني...";
+  else if(data.winner==="draw") st="🤝 تعادل!";
+  else if(data.winner) st=`🎉 فاز ${data.winner} !`;
+  else st = data.turn===mySymbol ? "✅ دورك العب" : "⏳ دور الخصم";
+  document.getElementById('status').textContent=st;
+  boardEl.innerHTML="";
+  const winCells = data.winner && data.winner!=="draw" ? checkWinner(data.board).cells : [];
+  data.board.forEach((v,i)=>{
+    const d=document.createElement('div'); d.className="cell "+(v||"")+(winCells.includes(i)?" win":""); d.textContent=v;
+    d.onclick=async()=>{
+      if(!current||current.status!=="playing"||current.winner||current.turn!==mySymbol||v) return;
+      const nb=[...current.board]; nb[i]=mySymbol;
+      const res=checkWinner(nb);
+      await update(ref(db,'rooms/'+code),{board:nb, turn: mySymbol==="X"?"O":"X", winner: res.winner, status: res.winner?"finished":"playing"});
+    };
+    boardEl.appendChild(d);
+  });
+}
+document.getElementById('createBtn').onclick=async()=>{
+  myName=document.getElementById('name').value.trim()||"لاعب";
+  code=String(Math.floor(100000+Math.random()*900000));
+  mySymbol="X";
+  await set(ref(db,'rooms/'+code),{board:Array(49).fill(""),turn:"X",winner:null,players:{X:myName},status:"waiting",createdAt:Date.now()});
+  showGame();
+};
+document.getElementById('joinBtn').onclick=async()=>{
+  myName=document.getElementById('name').value.trim()||"لاعب";
+  const c=document.getElementById('joinCode').value.trim();
+  if(c.length!==6){document.getElementById('homeMsg').textContent="اكتب رمز 6 أرقام";return;}
+  const snap=await get(ref(db,'rooms/'+c));
+  if(!snap.exists()){document.getElementById('homeMsg').textContent="❌ الغرفة غير موجودة";return;}
+  const d=snap.val();
+  if(d.players?.O){document.getElementById('homeMsg').textContent="❌ الغرفة ممتلئة";return;}
+  code=c; mySymbol="O";
+  await update(ref(db,'rooms/'+code),{players:{...d.players,O:myName},status:"playing"});
+  showGame();
+};
+function showGame(){
+  document.getElementById('home').style.display="none";
+  document.getElementById('game').style.display="block";
+  document.getElementById('roomCode').textContent=code;
+  document.getElementById('myRole').textContent="أنت : "+mySymbol+" - "+myName;
+  onValue(ref(db,'rooms/'+code),(snap)=>{ render(snap.val()); });
+}
+document.getElementById('resetBtn').onclick=async()=>{
+  if(!code) return;
+  await update(ref(db,'rooms/'+code),{board:Array(49).fill(""),turn:"X",winner:null,status:"playing"});
+};
+document.getElementById('copyBtn').onclick=()=>{navigator.clipboard.writeText(code); alert("تم نسخ الرمز: "+code);};
+document.getElementById('leaveBtn').onclick=async()=>{
+  if(code&&current){
+    const players={...(current.players||{})}; delete players[mySymbol];
+    if(Object.keys(players).length===0) await remove(ref(db,'rooms/'+code));
+    else await update(ref(db,'rooms/'+code),{players,status:"waiting"});
+  }
+  location.reload();
+};
+</script>
+</body></html>
